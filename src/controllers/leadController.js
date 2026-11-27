@@ -1897,7 +1897,7 @@ export const bulkReassignLeads = async (req, res, next) => {
 // @access  Private (Calling / Telecaller / Admin)
 export const getScreeningQueue = async (req, res, next) => {
   try {
-    const { page = 1, limit = 20, search, source } = req.query;
+    const { page = 1, limit = 20, search, source, startDate, endDate, createdAt } = req.query;
 
     const allowedStatuses = ['new', 'unscreened', 'screening_in_progress', 'assigned'];
 
@@ -1932,6 +1932,45 @@ export const getScreeningQueue = async (req, res, next) => {
       query.source = source;
     }
 
+    // Date range filtering (startDate / endDate / createdAt)
+    const effectiveStartDate = startDate;
+    const effectiveEndDate = endDate;
+    if (effectiveStartDate || effectiveEndDate) {
+      const dateCondition = {};
+      if (effectiveStartDate) {
+        const s = new Date(effectiveStartDate);
+        if (!isNaN(s.getTime())) {
+          s.setHours(0, 0, 0, 0);
+          dateCondition.$gte = s;
+        }
+      }
+      if (effectiveEndDate) {
+        const e = new Date(effectiveEndDate);
+        if (!isNaN(e.getTime())) {
+          e.setHours(23, 59, 59, 999);
+          dateCondition.$lte = e;
+        }
+      }
+      if (query.$and) {
+        query.$and.push({ createdAt: dateCondition });
+      } else {
+        query.createdAt = dateCondition;
+      }
+    } else if (createdAt) {
+      const s = new Date(createdAt);
+      if (!isNaN(s.getTime())) {
+        s.setHours(0, 0, 0, 0);
+        const e = new Date(createdAt);
+        e.setHours(23, 59, 59, 999);
+        const dateCondition = { $gte: s, $lte: e };
+        if (query.$and) {
+          query.$and.push({ createdAt: dateCondition });
+        } else {
+          query.createdAt = dateCondition;
+        }
+      }
+    }
+
     if (search) {
       const searchConditions = [
         { name: { $regex: search, $options: 'i' } },
@@ -1948,7 +1987,10 @@ export const getScreeningQueue = async (req, res, next) => {
       }
     }
 
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const pageNum = parseInt(page, 10) || 1;
+    const limitNum = parseInt(limit, 10) || 20;
+    const skip = (pageNum - 1) * limitNum;
+
     const [leads, total] = await Promise.all([
       Lead.find(query)
         .populate('createdBy', 'name email')
@@ -1956,7 +1998,7 @@ export const getScreeningQueue = async (req, res, next) => {
         .populate('originTelecaller', 'name email')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit))
+        .limit(limitNum)
         .lean(),
       Lead.countDocuments(query)
     ]);
@@ -1965,8 +2007,8 @@ export const getScreeningQueue = async (req, res, next) => {
       status: 'success',
       results: leads.length,
       total,
-      page: parseInt(page),
-      totalPages: Math.ceil(total / parseInt(limit)),
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
       data: { leads },
     });
   } catch (error) {
