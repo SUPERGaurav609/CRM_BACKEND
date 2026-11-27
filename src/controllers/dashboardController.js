@@ -822,21 +822,17 @@ export const getTelecallerMyStats = async (req, res, next) => {
     };
     const allTimeLeadsReceived = await Lead.countDocuments(allTimeAssignedQuery);
 
-    let assignedQuery = allTimeAssignedQuery;
-    if (dateFilter) {
-      assignedQuery = {
-        $and: [
-          allTimeAssignedQuery,
-          {
-            $or: [
-              { assignedAt: dateFilter },
-              { createdAt: dateFilter },
-              { reassignedAt: dateFilter }
-            ]
-          }
-        ]
-      };
-    }
+    // Exact query matching the 7-day graph calculation for perfect consistency
+    const assignedQuery = dateFilter
+      ? {
+          $or: [
+            { assignedTo: targetUserId, assignedAt: dateFilter },
+            { assignedTo: targetUserId, createdAt: dateFilter },
+            { originTelecaller: targetUserId, createdAt: dateFilter }
+          ]
+        }
+      : allTimeAssignedQuery;
+
     const totalLeadsReceived = await Lead.countDocuments(assignedQuery);
 
     // 1b. Total leads assigned by CRM User or SuperAdmin
@@ -852,14 +848,12 @@ export const getTelecallerMyStats = async (req, res, next) => {
         crmAssignCondition
       ]
     });
-    const totalAssignedByCrmOrAdmin = dateFilter
-      ? await Lead.countDocuments({
-          $and: [
-            assignedQuery,
-            crmAssignCondition
-          ]
-        })
-      : allTimeAssignedByCrmOrAdmin;
+    const totalAssignedByCrmOrAdmin = await Lead.countDocuments({
+      $and: [
+        assignedQuery,
+        crmAssignCondition
+      ]
+    });
 
     // 2. Total Calls Completed (remarks added by this user in date range)
     const callsCountAgg = await Lead.aggregate([
@@ -1016,17 +1010,17 @@ export const getTelecallerMyStats = async (req, res, next) => {
       : '0.0%';
 
     const metricsPayload = {
-      totalLeadsReceived: timeframe === 'today' && totalLeadsReceived === 0 ? allTimeLeadsReceived : totalLeadsReceived,
+      totalLeadsReceived,
       allTimeLeadsReceived,
-      totalAssignedByCrmOrAdmin: timeframe === 'today' && totalAssignedByCrmOrAdmin === 0 ? allTimeAssignedByCrmOrAdmin : totalAssignedByCrmOrAdmin,
+      totalAssignedByCrmOrAdmin,
       allTimeAssignedByCrmOrAdmin,
-      totalCallsCompleted: timeframe === 'today' && totalCallsCompleted === 0 ? allTimeCallsCompleted : totalCallsCompleted,
+      totalCallsCompleted,
       allTimeCallsCompleted,
       totalPendingCalls,
       pendingCallsToday,
       pendingCallsPast,
       totalCallbacks,
-      totalHandedOverToSales: timeframe === 'today' && totalHandedOver === 0 ? allTimeHandedOver : totalHandedOver,
+      totalHandedOverToSales: totalHandedOver,
       allTimeHandedOver,
       remainingFollowups,
       conversionRate,
