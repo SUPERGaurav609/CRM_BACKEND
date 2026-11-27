@@ -75,16 +75,43 @@ export const createUser = async (req, res, next) => {
 // @access  Private (all logged in users)
 export const getSalesUsers = async (req, res, next) => {
   try {
-    const query = { role: 'sales', active: true };
+    const { includeRoles } = req.query;
+
+    let targetRoles = ['sales'];
+    if (includeRoles) {
+      targetRoles = includeRoles.split(',').map((r) => r.trim()).filter(Boolean);
+    }
+
+    const query = {
+      role: targetRoles.length === 1 ? targetRoles[0] : { $in: targetRoles },
+      active: { $ne: false },
+    };
+
     if (req.user.role === 'branchManager') {
       const { getBranchUserIds } = await import('../utils/branchHelper.js');
       const branchUserIds = await getBranchUserIds(req.user._id);
       query._id = { $in: branchUserIds };
     }
-    const users = await User.find(query)
+
+    let users = await User.find(query)
       .select('name email phone role')
-      .sort({ name: 1 })
       .lean();
+
+    // If targetRoles includes admin or superAdmin, also fetch matching active admins
+    if (targetRoles.some((r) => ['admin', 'superAdmin'].includes(r))) {
+      const adminRoles = targetRoles.filter((r) => ['admin', 'superAdmin'].includes(r));
+      const adminQuery = {
+        role: adminRoles.length === 1 ? adminRoles[0] : { $in: adminRoles },
+        active: { $ne: false },
+      };
+      const admins = await Admin.find(adminQuery)
+        .select('name email phone role')
+        .lean();
+      users = [...users, ...admins];
+    }
+
+    // Sort alphabetically by name
+    users.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
     res.status(200).json({
       status: 'success',

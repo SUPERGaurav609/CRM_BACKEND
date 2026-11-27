@@ -409,13 +409,17 @@ export const getLeads = async (req, res, next) => {
       const dateCondition = {};
       if (effectiveStartDate) {
         const start = new Date(effectiveStartDate);
-        start.setHours(0, 0, 0, 0);
-        dateCondition.$gte = start;
+        if (!isNaN(start.getTime())) {
+          start.setHours(0, 0, 0, 0);
+          dateCondition.$gte = start;
+        }
       }
       if (effectiveEndDate) {
         const end = new Date(effectiveEndDate);
-        end.setHours(23, 59, 59, 999);
-        dateCondition.$lte = end;
+        if (!isNaN(end.getTime())) {
+          end.setHours(23, 59, 59, 999);
+          dateCondition.$lte = end;
+        }
       }
 
       if (isReassignedFilter) {
@@ -581,16 +585,17 @@ export const updateLead = async (req, res, next) => {
     }
 
     const canUpdate =
-      ['superAdmin', 'admin', 'sales'].includes(req.user.role) ||
+      ['superAdmin', 'admin', 'sales', 'telecaller', 'calling', 'crmuser', 'branchManager'].includes(req.user.role) ||
       (req.user.role === 'crmuser' && (lead.createdBy?._id ? lead.createdBy._id.toString() : lead.createdBy?.toString()) === req.user._id.toString()) ||
-      lead.assignedTo?.toString() === req.user._id.toString();
+      lead.assignedTo?.toString() === req.user._id.toString() ||
+      lead.originTelecaller?.toString() === req.user._id.toString();
     if (!canUpdate) {
       res.status(403);
       throw new Error('You do not have permission to update this lead');
     }
 
     // Update fields if provided
-    if (name) lead.name = name;
+    if (name !== undefined) lead.name = typeof name === 'string' ? name.trim() : name;
     if (phone) lead.phone = phone;
     if (email !== undefined) lead.email = email;
     if (address !== undefined) lead.address = address;
@@ -2013,7 +2018,7 @@ export const suggestBranchForLead = async (req, res, next) => {
 export const qualifyAndAssignBranch = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { branchId, branchUserId, city, state, pinCode, latitude, longitude, handoverRemark } = req.body;
+    const { branchId, branchUserId, city, state, pinCode, latitude, longitude, handoverRemark, name } = req.body;
 
     const lead = await Lead.findById(id);
     if (!lead) {
@@ -2035,6 +2040,11 @@ export const qualifyAndAssignBranch = async (req, res, next) => {
     }
 
     const isReassign = Boolean(lead.assignedBranch);
+
+    // Update customer name if provided
+    if (name && typeof name === 'string' && name.trim()) {
+      lead.name = name.trim();
+    }
 
     // Set permanent Origin Telecaller if not already set
     if (!lead.originTelecaller) {
@@ -2113,12 +2123,16 @@ export const qualifyAndAssignBranch = async (req, res, next) => {
 export const logTelecallerCall = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { callStatus, note, followUpDate } = req.body;
+    const { callStatus, note, followUpDate, name } = req.body;
 
     const lead = await Lead.findById(id);
     if (!lead) {
       res.status(404);
       throw new Error('Lead not found');
+    }
+
+    if (name && typeof name === 'string' && name.trim()) {
+      lead.name = name.trim();
     }
 
     if (callStatus) {
