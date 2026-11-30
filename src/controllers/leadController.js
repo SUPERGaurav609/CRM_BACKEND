@@ -240,7 +240,7 @@ export const checkPhoneExists = async (req, res, next) => {
 // @access  Private
 export const getLeads = async (req, res, next) => {
   try {
-    const { search, status, priority, tag, assignedTo, branchId, followUpDate, createdAt, startDate, endDate, fromDate, toDate, isCallDone, isReassigned, page = 1, limit } = req.query;
+    const { search, status, priority, tag, assignedTo, branchId, followUpDate, createdAt, startDate, endDate, fromDate, toDate, isCallDone, isReassigned, pendingType, page = 1, limit } = req.query;
 
     const query = {};
 
@@ -382,6 +382,37 @@ export const getLeads = async (req, res, next) => {
     }
     if (isReassigned !== undefined) {
       query.isReassigned = isReassigned === 'true';
+    }
+
+    // Pending Type filter (Telecaller Pending Calls, Sales Pending, Missed Follow-ups, Today's Follow-ups)
+    if (pendingType && pendingType !== 'all') {
+      const now = new Date();
+      const startOfToday = new Date(now);
+      startOfToday.setHours(0, 0, 0, 0);
+      const endOfToday = new Date(now);
+      endOfToday.setHours(23, 59, 59, 999);
+      const nonPendingStatuses = ['converted', 'closed', 'not_interested', 'invalid_number', 'disqualified', 'lost'];
+
+      if (pendingType === 'telecaller_pending') {
+        query.isCallDone = { $ne: true };
+        if (!query.status) {
+          query.status = { $nin: nonPendingStatuses };
+        }
+      } else if (pendingType === 'sales_pending') {
+        if (!query.status) {
+          query.status = { $nin: nonPendingStatuses };
+        }
+      } else if (pendingType === 'missed_followups') {
+        query.followUpDate = { $lt: startOfToday, $ne: null };
+        if (!query.status) {
+          query.status = { $nin: nonPendingStatuses };
+        }
+      } else if (pendingType === 'today_followups') {
+        query.followUpDate = { $gte: startOfToday, $lte: endOfToday };
+        if (!query.status) {
+          query.status = { $nin: ['converted', 'closed'] };
+        }
+      }
     }
 
 
@@ -1626,22 +1657,61 @@ export const getStaffDataSummary = async (req, res, next) => {
       .sort({ name: 1 })
       .lean();
 
-    // Aggregate leads count by assignedTo and status
-    const leadCounts = await Lead.aggregate([
-      {
-        $group: {
-          _id: {
-            assignedTo: '$assignedTo',
-            status: '$status',
-          },
-          count: { $sum: 1 },
-        },
-      },
-    ]);
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
 
-    // Count unassigned leads
-    const unassignedCount = await Lead.countDocuments({ assignedTo: null });
-    const totalLeadsInDb = await Lead.countDocuments();
+    const nonPendingStatuses = ['converted', 'closed', 'not_interested', 'invalid_number', 'disqualified', 'lost'];
+
+    // Aggregate leads count by assignedTo and status, plus pending calls & missed followups
+    const [leadCounts, pendingStats, unassignedCount, totalLeadsInDb] = await Promise.all([
+      Lead.aggregate([
+        {
+          $group: {
+            _id: {
+              assignedTo: '$assignedTo',
+              status: '$status',
+            },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      Lead.aggregate([
+        {
+          $match: {
+            assignedTo: { $ne: null },
+            status: { $nin: nonPendingStatuses },
+          },
+        },
+        {
+          $group: {
+            _id: '$assignedTo',
+            totalPending: { $sum: 1 },
+            pendingCalls: {
+              $sum: {
+                $cond: [{ $ne: ['$isCallDone', true] }, 1, 0],
+              },
+            },
+            missedFollowUps: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $ne: ['$followUpDate', null] },
+                      { $lt: ['$followUpDate', startOfToday] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      Lead.countDocuments({ assignedTo: null }),
+      Lead.countDocuments(),
+    ]);
 
     const userStatsMap = {};
     leadCounts.forEach((item) => {
@@ -1655,12 +1725,28 @@ export const getStaffDataSummary = async (req, res, next) => {
       }
     });
 
+    const pendingMap = {};
+    pendingStats.forEach((item) => {
+      if (item._id) {
+        pendingMap[item._id.toString()] = {
+          totalPending: item.totalPending || 0,
+          pendingCalls: item.pendingCalls || 0,
+          missedFollowUps: item.missedFollowUps || 0,
+        };
+      }
+    });
+
     const staffList = users.map((u) => {
-      const stats = userStatsMap[u._id.toString()] || { total: 0, statusCounts: {} };
+      const uId = u._id.toString();
+      const stats = userStatsMap[uId] || { total: 0, statusCounts: {} };
+      const pStats = pendingMap[uId] || { totalPending: 0, pendingCalls: 0, missedFollowUps: 0 };
       return {
         ...u,
         totalLeads: stats.total,
         statusCounts: stats.statusCounts,
+        pendingLeads: pStats.totalPending,
+        pendingCalls: pStats.pendingCalls,
+        missedFollowUps: pStats.missedFollowUps,
       };
     });
 
@@ -1687,7 +1773,7 @@ export const bulkDeleteLeads = async (req, res, next) => {
       throw new Error('Only Super Admin is authorized to bulk delete staff data');
     }
 
-    const { leadIds, userIds, status, startDate, endDate } = req.body;
+    const { leadIds, userIds, status, startDate, endDate, pendingType } = req.body;
 
     const filter = {};
 
@@ -1711,6 +1797,28 @@ export const bulkDeleteLeads = async (req, res, next) => {
 
       if (status && status !== 'all') {
         filter.status = status;
+      }
+
+      if (pendingType && pendingType !== 'all') {
+        const now = new Date();
+        const startOfToday = new Date(now);
+        startOfToday.setHours(0, 0, 0, 0);
+        const endOfToday = new Date(now);
+        endOfToday.setHours(23, 59, 59, 999);
+        const nonPendingStatuses = ['converted', 'closed', 'not_interested', 'invalid_number', 'disqualified', 'lost'];
+
+        if (pendingType === 'telecaller_pending') {
+          filter.isCallDone = { $ne: true };
+          if (!filter.status) filter.status = { $nin: nonPendingStatuses };
+        } else if (pendingType === 'sales_pending') {
+          if (!filter.status) filter.status = { $nin: nonPendingStatuses };
+        } else if (pendingType === 'missed_followups') {
+          filter.followUpDate = { $lt: startOfToday, $ne: null };
+          if (!filter.status) filter.status = { $nin: nonPendingStatuses };
+        } else if (pendingType === 'today_followups') {
+          filter.followUpDate = { $gte: startOfToday, $lte: endOfToday };
+          if (!filter.status) filter.status = { $nin: ['converted', 'closed'] };
+        }
       }
 
       if (startDate || endDate) {
@@ -1765,7 +1873,7 @@ export const bulkReassignLeads = async (req, res, next) => {
       throw new Error('You are not authorized to bulk reassign leads');
     }
 
-    const { targetUserId, leadIds, userIds, status, startDate, endDate } = req.body;
+    const { targetUserId, leadIds, userIds, status, startDate, endDate, pendingType } = req.body;
 
     if (!targetUserId) {
       res.status(400);
@@ -1806,6 +1914,28 @@ export const bulkReassignLeads = async (req, res, next) => {
 
       if (status && status !== 'all') {
         filter.status = status;
+      }
+
+      if (pendingType && pendingType !== 'all') {
+        const now = new Date();
+        const startOfToday = new Date(now);
+        startOfToday.setHours(0, 0, 0, 0);
+        const endOfToday = new Date(now);
+        endOfToday.setHours(23, 59, 59, 999);
+        const nonPendingStatuses = ['converted', 'closed', 'not_interested', 'invalid_number', 'disqualified', 'lost'];
+
+        if (pendingType === 'telecaller_pending') {
+          filter.isCallDone = { $ne: true };
+          if (!filter.status) filter.status = { $nin: nonPendingStatuses };
+        } else if (pendingType === 'sales_pending') {
+          if (!filter.status) filter.status = { $nin: nonPendingStatuses };
+        } else if (pendingType === 'missed_followups') {
+          filter.followUpDate = { $lt: startOfToday, $ne: null };
+          if (!filter.status) filter.status = { $nin: nonPendingStatuses };
+        } else if (pendingType === 'today_followups') {
+          filter.followUpDate = { $gte: startOfToday, $lte: endOfToday };
+          if (!filter.status) filter.status = { $nin: ['converted', 'closed'] };
+        }
       }
 
       if (startDate || endDate) {
