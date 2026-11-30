@@ -559,7 +559,46 @@ export const transferToInstallation = async (req, res, next) => {
       res.status(400); throw new Error('Lead must be approved/verified before transferring to Transport / Installation Team');
     }
     if (lead.transferredToInstallation) {
-      res.status(400); throw new Error('Lead has already been transferred to Transport / Installation Team');
+      // If already transferred, allow updating dispatch warehouse directly without re-triggering transfer workflow
+      if (lead.items && lead.items.length > 0) {
+        for (let i = 0; i < lead.items.length; i++) {
+          const it = lead.items[i];
+          let itemWhId = warehouseId;
+          if (itemWarehouses) {
+            const prodId = it.productId?._id ? it.productId._id.toString() : (it.productId ? it.productId.toString() : null);
+            const itId = it._id ? it._id.toString() : null;
+            itemWhId = itemWarehouses[i] || (prodId && itemWarehouses[prodId]) || (itId && itemWarehouses[itId]) || itemWarehouses[`item_${i}`] || itemWhId;
+          }
+          it.warehouse = itemWhId;
+        }
+      }
+
+      lead.dispatchWarehouse = warehouseId;
+      if (dispatchRemarks) lead.dispatchRemarks = dispatchRemarks;
+
+      lead.remarks.push({
+        note: `[Accounts Team] Selected / Updated Dispatch Warehouse: ${warehouse.name} (${warehouse.code || 'WH'}).`,
+        addedBy: req.user._id,
+        createdAt: new Date(),
+      });
+
+      await lead.save();
+
+      const populatedLead = await Lead.findById(lead._id)
+        .populate('assignedTo', 'name email role phone')
+        .populate('remarks.addedBy', 'name email role')
+        .populate('productId')
+        .populate('items.productId')
+        .populate('items.warehouse', 'name code city')
+        .populate('dispatchWarehouse', 'name code city address')
+        .populate('installationRep', 'name email role phone')
+        .populate('transferRequestedBy', 'name email role phone');
+
+      return res.status(200).json({
+        status: 'success',
+        message: 'Dispatch warehouse updated successfully',
+        data: { lead: formatLeadWithIntegrations(populatedLead) }
+      });
     }
 
     // Set item warehouses if provided
@@ -622,6 +661,87 @@ export const transferToInstallation = async (req, res, next) => {
       status: 'success',
       message: 'Transfer request submitted to SuperAdmin for approval. Stock will be deducted upon approval.',
       data: { lead: formatLeadWithIntegrations(populatedLead) }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Update / Select Dispatch Warehouse for a Lead
+// @route   PUT /api/v1/accounts/leads/:id/warehouse
+// @access  Private (Super Admin, Admin, Accountant)
+export const updateDispatchWarehouse = async (req, res, next) => {
+  try {
+    const { warehouseId, itemWarehouses, remarks: dispatchRemarks } = req.body;
+
+    if (!warehouseId) {
+      res.status(400);
+      throw new Error('Please select a dispatch warehouse');
+    }
+
+    const warehouse = await Warehouse.findById(warehouseId);
+    if (!warehouse) {
+      res.status(404);
+      throw new Error('Selected dispatch warehouse not found');
+    }
+
+    const lead = await Lead.findById(req.params.id);
+    if (!lead) {
+      res.status(404);
+      throw new Error('Lead not found');
+    }
+
+    // Set item warehouses if provided
+    if (lead.items && lead.items.length > 0) {
+      for (let i = 0; i < lead.items.length; i++) {
+        const it = lead.items[i];
+        let itemWhId = warehouseId;
+        if (itemWarehouses) {
+          const prodId = it.productId?._id ? it.productId._id.toString() : (it.productId ? it.productId.toString() : null);
+          const itId = it._id ? it._id.toString() : null;
+          itemWhId = itemWarehouses[i] || (prodId && itemWarehouses[prodId]) || (itId && itemWarehouses[itId]) || itemWarehouses[`item_${i}`] || itemWhId;
+        }
+        it.warehouse = itemWhId;
+      }
+    }
+
+    lead.dispatchWarehouse = warehouseId;
+    if (dispatchRemarks) lead.dispatchRemarks = dispatchRemarks;
+
+    // Collect warehouse names for remarks
+    let itemWhSummary = '';
+    if (lead.items && lead.items.length > 0) {
+      const whIds = [...new Set(lead.items.map(it => it.warehouse?.toString()).filter(Boolean))];
+      const whList = await Warehouse.find({ _id: { $in: whIds } }).select('name code city');
+      const whMap = {};
+      whList.forEach(w => { whMap[w._id.toString()] = w.name; });
+      itemWhSummary = lead.items.map(it => `${it.name || 'Item'} (${whMap[it.warehouse?.toString()] || warehouse.name})`).join(', ');
+    }
+
+    lead.remarks.push({
+      note: `[Accounts Team] Selected/Updated Dispatch Warehouse: ${itemWhSummary || `${warehouse.name} (${warehouse.code || 'WH'})`}.${dispatchRemarks ? ` Remarks: ${dispatchRemarks}` : ''}`,
+      addedBy: req.user._id,
+      createdAt: new Date(),
+    });
+
+    await lead.save();
+
+    const populatedLead = await Lead.findById(lead._id)
+      .populate('assignedTo', 'name email role phone')
+      .populate('remarks.addedBy', 'name email role')
+      .populate('productId')
+      .populate('items.productId')
+      .populate('items.warehouse', 'name code city')
+      .populate('dispatchWarehouse', 'name code city address')
+      .populate('installationRep', 'name email role phone')
+      .populate('transferRequestedBy', 'name email role phone');
+
+    res.status(200).json({
+      status: 'success',
+      message: 'Dispatch warehouse updated successfully',
+      data: {
+        lead: formatLeadWithIntegrations(populatedLead),
+      },
     });
   } catch (error) {
     next(error);

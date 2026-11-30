@@ -112,6 +112,7 @@ apiRouter.put('/accounts/leads/:id/invoice', protect, restrictTo('superAdmin', '
 apiRouter.put('/accounts/leads/:id/payment', protect, restrictTo('superAdmin', 'admin', 'accountant'), checkPermission('accounts'), accountsController.updatePaymentAndTransaction);
 apiRouter.put('/accounts/leads/:id/tracking', protect, restrictTo('superAdmin', 'admin', 'accountant'), checkPermission('accounts'), accountsController.updateTrackingId);
 apiRouter.put('/accounts/leads/:id/transfer', protect, restrictTo('superAdmin', 'admin', 'accountant'), checkPermission('accounts'), accountsController.transferToInstallation);
+apiRouter.put('/accounts/leads/:id/warehouse', protect, restrictTo('superAdmin', 'admin', 'accountant'), checkPermission('accounts'), accountsController.updateDispatchWarehouse);
 apiRouter.put('/accounts/leads/:id/approve-transfer', protect, restrictTo('superAdmin', 'admin'), accountsController.approveInstallationTransfer);
 apiRouter.put('/accounts/leads/:id/reject-transfer', protect, restrictTo('superAdmin', 'admin'), accountsController.rejectInstallationTransfer);
 
