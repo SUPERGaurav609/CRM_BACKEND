@@ -958,9 +958,8 @@ export const approveInstallationTransfer = async (req, res, next) => {
       if (product) {
         const qty = it.quantity;
         const targetWhId = it.warehouseId || lead.dispatchWarehouse;
-        product.currentStock = Math.max(0, product.currentStock - qty);
 
-        if (product.warehouseStock && Array.isArray(product.warehouseStock)) {
+        if (product.warehouseStock && Array.isArray(product.warehouseStock) && product.warehouseStock.length > 0) {
           const whStock = product.warehouseStock.find(w => w.warehouse?.toString() === targetWhId.toString());
           if (whStock) {
             whStock.quantity = Math.max(0, whStock.quantity - qty);
@@ -970,7 +969,9 @@ export const approveInstallationTransfer = async (req, res, next) => {
               quantity: 0
             });
           }
+          product.currentStock = product.warehouseStock.reduce((sum, w) => sum + (Number(w.quantity) || 0), 0);
         } else {
+          product.currentStock = Math.max(0, product.currentStock - qty);
           product.warehouseStock = [{
             warehouse: targetWhId,
             quantity: 0

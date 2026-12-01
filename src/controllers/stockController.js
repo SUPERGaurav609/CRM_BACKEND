@@ -405,6 +405,12 @@ export const getProducts = async (req, res, next) => {
       .populate('warehouseStock.warehouse', 'name code')
       .sort({ createdAt: -1 });
 
+    products.forEach((p) => {
+      if (Array.isArray(p.warehouseStock) && p.warehouseStock.length > 0) {
+        p.currentStock = p.warehouseStock.reduce((sum, w) => sum + (Number(w.quantity) || 0), 0);
+      }
+    });
+
     if (lowStock === 'true') {
       products = products.filter((p) => p.currentStock <= p.minStockLevel);
     }
@@ -424,6 +430,10 @@ export const getProductById = async (req, res, next) => {
       .populate('warehouseStock.warehouse', 'name code');
 
     if (!product) return res.status(404).json({ status: 'fail', message: 'Product not found' });
+
+    if (Array.isArray(product.warehouseStock) && product.warehouseStock.length > 0) {
+      product.currentStock = product.warehouseStock.reduce((sum, w) => sum + (Number(w.quantity) || 0), 0);
+    }
 
     res.status(200).json({ status: 'success', data: product });
   } catch (error) {
@@ -673,8 +683,6 @@ export const recordStockMovement = async (req, res, next) => {
       stockDelta = qty;
     }
 
-    product.currentStock += stockDelta;
-
     if (warehouseId) {
       const idx = product.warehouseStock.findIndex((w) => w.warehouse.toString() === warehouseId.toString());
       if (idx > -1) {
@@ -682,6 +690,9 @@ export const recordStockMovement = async (req, res, next) => {
       } else {
         product.warehouseStock.push({ warehouse: warehouseId, quantity: Math.max(0, stockDelta) });
       }
+      product.currentStock = product.warehouseStock.reduce((sum, w) => sum + (Number(w.quantity) || 0), 0);
+    } else {
+      product.currentStock += stockDelta;
     }
 
     await product.save();
