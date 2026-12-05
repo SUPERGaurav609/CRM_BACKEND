@@ -89,19 +89,10 @@ export const getSalesRevenueMetrics = async ({
         effectiveDate: {
           $ifNull: [
             '$transferApprovedAt',
-            {
-              $ifNull: [
-                '$verifiedAt',
-                {
-                  $ifNull: [
-                    '$saleConfirmedAt',
-                    { $ifNull: ['$updatedAt', '$createdAt'] }
-                  ]
-                }
-              ]
-            }
+            '$verifiedAt'
           ]
-        }
+        },
+        bookingDate: '$saleConfirmedAt'
       }
     },
     {
@@ -115,6 +106,7 @@ export const getSalesRevenueMetrics = async ({
         bookingAmount: 1,
         isBookingAmount: 1,
         effectiveDate: 1,
+        bookingDate: 1,
         dateStr: {
           $dateToString: { format: '%Y-%m-%d', date: '$effectiveDate', timezone: '+05:30' }
         },
@@ -356,19 +348,10 @@ export const getApprovedSalesLeads = async ({
         effectiveDate: {
           $ifNull: [
             '$transferApprovedAt',
-            {
-              $ifNull: [
-                '$verifiedAt',
-                {
-                  $ifNull: [
-                    '$saleConfirmedAt',
-                    { $ifNull: ['$updatedAt', '$createdAt'] }
-                  ]
-                }
-              ]
-            }
+            '$verifiedAt'
           ]
-        }
+        },
+        bookingDate: '$saleConfirmedAt'
       }
     },
     {
@@ -392,6 +375,7 @@ export const getApprovedSalesLeads = async ({
         invoiceUrl: 1,
         awbNumber: 1,
         effectiveDate: 1,
+        bookingDate: 1,
         dateStr: {
           $dateToString: { format: '%Y-%m-%d', date: '$effectiveDate', timezone: '+05:30' }
         },
@@ -460,6 +444,7 @@ export const getApprovedSalesLeads = async ({
             verificationStatus: 1,
             transferApprovalStatus: 1,
             effectiveDate: 1,
+            bookingDate: 1,
             dateStr: 1,
             monthStr: 1,
             invoiceUrl: 1,
