@@ -558,8 +558,8 @@ export const transferToInstallation = async (req, res, next) => {
     if (lead.verificationStatus !== 'verified') {
       res.status(400); throw new Error('Lead must be approved/verified before transferring to Transport / Installation Team');
     }
-    if (lead.transferredToInstallation) {
-      // If already transferred, allow updating dispatch warehouse directly without re-triggering transfer workflow
+    if (lead.transferredToInstallation && lead.transferApprovalStatus === 'approved') {
+      // Already approved — just update warehouse without re-triggering SuperAdmin flow
       if (lead.items && lead.items.length > 0) {
         for (let i = 0; i < lead.items.length; i++) {
           const it = lead.items[i];

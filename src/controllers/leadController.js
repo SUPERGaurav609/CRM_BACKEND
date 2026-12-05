@@ -1302,6 +1302,12 @@ export const confirmSale = async (req, res, next) => {
       lead.transferredToAccounts = true;
       lead.saleConfirmedAt = new Date();
       lead.verificationStatus = 'pending'; // Reset verification status
+      // Reset installation transfer so SuperAdmin re-approves with updated product
+      lead.transferredToInstallation = false;
+      lead.transferApprovalStatus = undefined;
+      lead.transferApprovedBy = undefined;
+      lead.transferApprovedAt = undefined;
+      lead.transferRejectionRemarks = undefined;
       remarkNote += ` Transferred to Accounts Team. Remarks: ${accountRemarks || 'None'}`;
 
       // Notify all admins about new sale
